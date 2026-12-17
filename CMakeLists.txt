@@ -13,7 +13,7 @@ find_package(ZLIB REQUIRED)
 if(NOT TARGET porta::porta)
     FetchContent_Declare(porta
         GIT_REPOSITORY https://github.com/Project-Milan/porta.git
-        GIT_TAG main)
+        GIT_TAG d388b548d5297fefacf87b2de56e40ad1a57fdce)
     FetchContent_MakeAvailable(porta)
 endif()
 
