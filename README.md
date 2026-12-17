@@ -94,6 +94,10 @@ To use it from another CMake project, add this repository as a subdirectory (or 
 `FetchContent`) and link `navigli::navigli`. A dependency the including project already provides as
 a CMake target is used as it is and not fetched again.
 
+The build also makes `navigli-join`, a small example that joins a server and reports the states it
+passes through and the packets it receives (`examples/join.cpp`). Fuzz targets for everything that
+reads what a server sends are in `fuzz/`; see `fuzz/README.md`.
+
 `tools/gen_packet_ids.py` regenerates `packet_ids.hpp` from a checkout of Mojang's public
 [bedrock-protocol-docs](https://github.com/Mojang/bedrock-protocol-docs).
 

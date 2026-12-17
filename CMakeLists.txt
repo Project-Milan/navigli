@@ -3,6 +3,16 @@ project(navigli VERSION 0.1.0 LANGUAGES C CXX)
 
 # Tests build only when navigli is the top-level project, not when it is pulled into another build.
 option(NAVIGLI_BUILD_TESTS "Build navigli's tests" ${PROJECT_IS_TOP_LEVEL})
+option(NAVIGLI_BUILD_EXAMPLES "Build navigli's example programs" ${PROJECT_IS_TOP_LEVEL})
+
+# libFuzzer targets (fuzz/): everything, the dependencies included, is built with coverage
+# instrumentation and with ASan and UBSan, so this is a build directory of its own. It needs a clang
+# that ships libFuzzer (Apple's does not).
+option(NAVIGLI_FUZZ "Build the libFuzzer targets in fuzz/" OFF)
+if(NAVIGLI_FUZZ)
+    add_compile_options(-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=fuzzer-no-link,address,undefined)
+endif()
 
 # --- Dependencies. Each is fetched only when the including project has not already provided the
 #     target, so a build that carries its own copy of one keeps using it. ---
@@ -49,6 +59,11 @@ if(NOT TARGET LibDataChannel::LibDataChannelStatic)
         GIT_SUBMODULES deps/libjuice deps/usrsctp deps/plog
         EXCLUDE_FROM_ALL)
     FetchContent_MakeAvailable(libdatachannel)
+    # One of its sources uses std::transform without including <algorithm>, which a newer libc++ no
+    # longer brings in by accident.
+    if(NOT MSVC)
+        target_compile_options(datachannel-static PRIVATE -include algorithm)
+    endif()
 endif()
 
 add_library(navigli STATIC
@@ -104,4 +119,34 @@ if(NAVIGLI_BUILD_TESTS)
     target_link_libraries(nethernet_tests PRIVATE navigli::navigli LibDataChannel::LibDataChannelStatic httplib::httplib)
     target_compile_definitions(nethernet_tests PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT)
     add_test(NAME nethernet_tests COMMAND nethernet_tests)
+endif()
+
+if(NAVIGLI_BUILD_EXAMPLES)
+    add_executable(navigli-join examples/join.cpp)
+    target_link_libraries(navigli-join PRIVATE navigli::navigli)
+endif()
+
+# --- fuzz: what a server sends, into the readers (fuzz/README.md). ---
+if(NAVIGLI_FUZZ)
+    enable_testing()
+
+    # The replay tests below run each target once over freshly written seeds, the past findings
+    # tracked in fuzz/corpus, and whatever local corpus sits beside them: no fuzzing.
+    add_executable(make_seeds fuzz/make_seeds.cpp)
+    target_link_libraries(make_seeds PRIVATE navigli::navigli)
+    add_test(NAME fuzz_seeds COMMAND make_seeds ${CMAKE_CURRENT_BINARY_DIR}/seeds)
+    set_tests_properties(fuzz_seeds PROPERTIES FIXTURES_SETUP fuzz_seeds)
+
+    foreach(target session batch nbt nethernet)
+        add_executable(fuzz_${target} fuzz/fuzz_${target}.cpp)
+        target_link_libraries(fuzz_${target} PRIVATE navigli::navigli)
+        target_link_options(fuzz_${target} PRIVATE -fsanitize=fuzzer)
+
+        set(corpus ${CMAKE_CURRENT_BINARY_DIR}/seeds/${target})
+        if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/${target})
+            list(APPEND corpus ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/${target})
+        endif()
+        add_test(NAME fuzz_${target}_corpus COMMAND fuzz_${target} -runs=0 -timeout=10 -rss_limit_mb=4096 ${corpus})
+        set_tests_properties(fuzz_${target}_corpus PROPERTIES FIXTURES_REQUIRED fuzz_seeds)
+    endforeach()
 endif()

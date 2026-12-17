@@ -3,3 +3,6 @@
 compile_commands.json
 .DS_Store
 /.cache/
+# Fuzz corpora are local, built up by running the fuzzers; only past findings are kept.
+/fuzz/corpus/*/*
+!/fuzz/corpus/*/regression-*
