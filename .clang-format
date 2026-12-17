@@ -1,0 +1,101 @@
+# Formatting for the whole repository.
+#
+# Needs clang-format 19 or newer (Homebrew LLVM: brew install llvm).
+---
+Language: Cpp
+BasedOnStyle: LLVM
+Standard: c++20
+
+# --- Width and indentation ---
+ColumnLimit: 120
+IndentWidth: 4
+ContinuationIndentWidth: 4
+TabWidth: 4
+UseTab: Never
+AccessModifierOffset: -4
+IndentCaseLabels: false
+IndentPPDirectives: None
+NamespaceIndentation: None
+LambdaBodyIndentation: Signature
+
+# --- Braces: attached everywhere ---
+BreakBeforeBraces: Attach
+Cpp11BracedListStyle: true
+FixNamespaceComments: true
+CompactNamespaces: false
+
+# --- What may stay on one line ---
+# A guard clause (`if (!ok) return false;`) and a one-statement loop stay on one line. A braced
+# block never does: once a body needs braces it gets its own lines.
+AllowShortIfStatementsOnASingleLine: AllIfsAndElse
+AllowShortLoopsOnASingleLine: true
+AllowShortBlocksOnASingleLine: Empty
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortFunctionsOnASingleLine: All
+AllowShortLambdasOnASingleLine: All
+AllowShortEnumsOnASingleLine: true
+AllowShortCompoundRequirementOnASingleLine: true
+
+# --- Line breaking ---
+AlignAfterOpenBracket: Align
+AlignOperands: Align
+BinPackArguments: true
+BinPackParameters: BinPack
+BreakBeforeBinaryOperators: None
+BreakBeforeTernaryOperators: true
+BreakConstructorInitializers: BeforeColon
+PackConstructorInitializers: BinPack
+BreakInheritanceList: BeforeColon
+BreakTemplateDeclarations: Yes
+BreakStringLiterals: false
+PenaltyReturnTypeOnItsOwnLine: 1000
+
+# --- Pointers and qualifiers ---
+DerivePointerAlignment: false
+PointerAlignment: Left
+ReferenceAlignment: Pointer
+QualifierAlignment: Leave
+
+# --- Spacing ---
+SpaceAfterCStyleCast: false
+SpaceAfterTemplateKeyword: true
+SpaceBeforeParens: ControlStatements
+SpacesBeforeTrailingComments: 1
+SpacesInAngles: Never
+
+# --- Blank lines ---
+# One blank line separates the steps of a function and the groups of a class; never two. No blank
+# line opens a block.
+MaxEmptyLinesToKeep: 1
+KeepEmptyLines:
+  AtStartOfBlock: false
+  AtStartOfFile: false
+  AtEndOfFile: false
+EmptyLineBeforeAccessModifier: LogicalBlock
+EmptyLineAfterAccessModifier: Never
+SeparateDefinitionBlocks: Leave
+InsertNewlineAtEOF: true
+
+# --- Alignment across lines ---
+# Hand-aligned trailing comments are kept as written; declarations and assignments are not aligned
+# (a renamed variable would otherwise reflow its neighbours).
+AlignTrailingComments:
+  Kind: Leave
+AlignConsecutiveAssignments: None
+AlignConsecutiveDeclarations: None
+AlignConsecutiveMacros: None
+AlignEscapedNewlines: Left
+
+# --- Comments ---
+ReflowComments: Always
+
+# --- Includes: the file's own header, then project headers, then system headers ---
+# Blocks are kept as written and sorted within each block.
+SortIncludes: CaseSensitive
+IncludeBlocks: Preserve
+SortUsingDeclarations: LexicographicNumeric
+
+# --- Project macros ---
+AttributeMacros:
+  - PORTA_LIFETIMEBOUND
+---
