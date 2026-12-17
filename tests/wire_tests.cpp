@@ -7,13 +7,16 @@
 #include "navigli/game_packets.hpp"
 #include "navigli/nbt.hpp"
 #include "navigli/packet_ids.hpp"
+#include "navigli/session.hpp"
 #include "porta/binary_stream.hpp"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 static int failures = 0;
@@ -21,6 +24,28 @@ static void check(bool ok, const char* what) {
     std::printf("  %s %s\n", ok ? "ok  " : "FAIL", what);
     if (!ok) failures++;
 }
+
+// A transport of the host's, as a session takes one for RakNet: it connects at once and keeps what
+// the session sends.
+class RecordingTransport : public navigli::HostTransport {
+public:
+    explicit RecordingTransport(std::vector<std::string>& sent) : mSent(sent) {}
+
+    bool start(const std::string&, uint16_t, std::string&) override { return true; }
+    bool poll(navigli::TransportEvent& event) override {
+        if (std::exchange(mHasConnected, true)) return false;
+        event.kind = navigli::TransportEvent::Kind::Connected;
+        return true;
+    }
+    void send(const std::string& batch) override { mSent.push_back(batch); }
+    void close() override {}
+    const char* name() const override { return "Recording"; }
+    bool linkEncrypted() const override { return false; }
+
+private:
+    std::vector<std::string>& mSent;
+    bool mHasConnected = false;
+};
 
 int main() {
     std::printf("wire tests\n");
@@ -239,6 +264,60 @@ int main() {
         check(!net::inflateRaw(std::string("\xff\xff\xff\xff", 4)), "a damaged deflate stream is refused");
         const std::string empty = net::deflateRaw("");
         check(!empty.empty() && net::inflateRaw(empty) == std::string(), "an empty payload round trips");
+    }
+
+    // --- login payload ---
+    {
+        net::EcKey key = net::EcKey::generate();
+        net::LoginRequest request;
+        request.displayName = "Steve";
+        request.serverAddress = "127.0.0.1:19132";
+        std::string login = net::Session::buildLoginPayload(key, request);
+        porta::ReadOnlyBinaryStream r(login.data(), login.size());
+        check(r.getSignedBigEndianInt() == net::kNetworkProtocolVersion, "login: protocol version (BE)");
+        std::string req = r.getString();
+        porta::ReadOnlyBinaryStream q(req.data(), req.size());
+        uint32_t n1 = q.getUnsignedInt();
+        std::string chain = q.getBytes(n1);
+        uint32_t n2 = q.getUnsignedInt();
+        std::string client = q.getBytes(n2);
+        check(!q.overflowed() && !q.hasDataLeft(), "login: two LE length-prefixed blobs");
+        auto j = nlohmann::json::parse(chain, nullptr, false);
+        bool chainOk = false;
+        if (j.is_object() && j.contains("Certificate") && j.contains("Token")) {
+            auto cert = nlohmann::json::parse(j["Certificate"].get<std::string>(), nullptr, false);
+            auto token = net::Jwt::parse(j["Token"].get<std::string>());
+            chainOk = cert["chain"] == nlohmann::json::array({""}) && j["AuthenticationType"] == 2 && token &&
+                      token->verifySelf() && token->payload["xname"] == "Steve" &&
+                      token->payload["cpk"] == key.publicDerBase64() && token->payload["leguuid"].is_string();
+        }
+        check(chainOk, "login: the offline identity is a self-signed multiplayer token");
+        auto cd = net::Jwt::parse(client);
+        check(cd && cd->verifySelf() && cd->payload["GameVersion"] == net::kMinecraftVersion, "login: client data JWT");
+    }
+
+    // --- a session over the host's transport ---
+    {
+        std::vector<std::string> sent;
+        net::Session session;
+        net::Session::Config config;
+        config.transport = net::Session::TransportKind::RakNet;
+        config.makeRakNetTransport = [&] { return std::make_unique<RecordingTransport>(sent); };
+        check(session.connect(config) && std::string(session.transportName()) == "Recording",
+              "a session asked for RakNet takes the host's transport");
+
+        session.update();
+        net::BatchCodec codec;
+        std::vector<std::string> packets;
+        const bool isDecoded = sent.size() == 1 && codec.decode(sent[0], packets) && packets.size() == 1;
+        const auto first = isDecoded ? net::splitPacket(packets[0]) : std::nullopt;
+        check(first && first->first == net::PacketId::RequestNetworkSettings &&
+                  session.state() == net::Session::State::NetworkSettings,
+              "once it connects, the session asks for the network settings");
+
+        session.disconnect();
+        check(session.state() == net::Session::State::Disconnected && session.disconnectReason() == "left",
+              "leaving ends it");
     }
 
     // --- credentials ---

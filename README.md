@@ -1,13 +1,13 @@
 # navigli
 
-The wire layer of the Minecraft: Bedrock Edition network protocol, in C++20: what goes over the link
-between a client and a server, and how to read and write it.
+The client side of the Minecraft: Bedrock Edition network protocol, in C++20: a session that connects
+to a server and logs in, and readers and writers for what goes over the link.
 
 > Navigli is part of [Project Milan](https://github.com/Project-Milan). It is unofficial and is not
 > affiliated with, endorsed by, or connected to Microsoft or Mojang. It contains none of their code.
 
-Navigli is a toolkit, not a client. It does not hold a session, log in, or track a world. Those
-parts sit on top of it and are not published yet.
+Navigli is a library, not a client. It gets a program into a server and hands it every packet; it
+does not track a world, and what the packets mean is left to the program.
 
 It is pinned to one protocol version, named in `navigli/packet_ids.hpp`: currently 2225
 (Minecraft 1.26.60).
@@ -16,6 +16,7 @@ It is pinned to one protocol version, named in `navigli/packet_ids.hpp`: current
 
 | Header | What it gives |
 |---|---|
+| `navigli/session.hpp` | A client session: transport, login, encryption, resource pack download, the spawn sequence |
 | `navigli/transport.hpp` | The shape of a link that carries packet batches |
 | `navigli/nethernet_transport.hpp` | The NetherNet link: WebRTC data channels, joined by address or over the LAN |
 | `navigli/nethernet/` | NetherNet's parts: signalling, discovery, identity assertions, session descriptions, message segments, pinned server keys |
@@ -31,11 +32,35 @@ It is pinned to one protocol version, named in `navigli/packet_ids.hpp`: current
 
 ## What is not in it
 
-- **A RakNet transport.** The protocol also runs over RakNet. Navigli describes what a transport
-  must do (`navigli/transport.hpp`) and leaves that one to the program using it.
+- **A RakNet transport.** The protocol also runs over RakNet. A program that has one hands it to the
+  session (`Session::Config::makeRakNetTransport`). Without it, a session that comes to need RakNet
+  (asked for, or a server that does not answer NetherNet) ends the process with an error.
 - **Signing in.** Navigli can store and present Xbox Live credentials but does not obtain them.
   Offline-mode servers need none.
-- **A session.** The login handshake and everything after it belong to the layer above.
+- **A world.** Chunks, actors and inventories arrive as packets; keeping them is the program's job.
+
+## Joining a server
+
+A session is pumped from the program's own loop and reports through callbacks.
+
+```cpp
+#include "navigli/session.hpp"
+
+navigli::Session session;
+session.onPacket = [](navigli::Session::Packet& packet) {
+    // every game packet, by id, with its payload
+};
+
+navigli::Session::Config config;
+config.host = "192.0.2.10";
+config.displayName = "Steve";
+session.connect(config);
+
+while (session.state() != navigli::Session::State::Disconnected) {
+    session.update();
+    // ... the program's own work, then wait a few milliseconds
+}
+```
 
 ## Reading a packet
 

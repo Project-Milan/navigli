@@ -61,6 +61,9 @@ add_library(navigli STATIC
     src/nbt.cpp
     src/nethernet_transport.cpp
     src/packet_ids.cpp
+    src/session.cpp
+    src/session_login.cpp
+    src/session_packs.cpp
     src/tls_trust.cpp
     src/nethernet/discovery.cpp
     src/nethernet/endpoint.cpp

@@ -10,6 +10,8 @@
 #include "navigli/nethernet/segments.hpp"
 #include "navigli/nethernet/signal.hpp"
 #include "navigli/nethernet_transport.hpp"
+#include "navigli/session.hpp"
+#include "porta/binary_stream.hpp"
 
 #include <httplib.h>
 #include <rtc/rtc.hpp>
@@ -522,6 +524,76 @@ static void lanTests() {
     t.close();
 }
 
+// The Bedrock session over NetherNet: a Session (Auto) finds the endpoint, joins, and logs in
+// — RequestNetworkSettings, NetworkSettings (compression on), Login, then PlayStatus(LoginSuccess)
+// straight away (no handshake: DTLS encrypts the link).
+static void sessionTests() {
+    std::printf("session over NetherNet\n");
+    namespace net = navigli;
+    const std::string pins =
+        std::filesystem::temp_directory_path() / ("nethernet_session_pins_" + std::to_string(::getpid()) + ".json");
+    LoopbackServer server(true);
+    std::mutex m;
+    std::vector<net::PacketId> seen;
+    net::BatchCodec codec;
+    server.onBatch = [&](const std::string& batch) -> std::string {
+        std::vector<std::string> packets;
+        if (!codec.decode(batch, packets)) return {};
+        std::string reply;
+        for (const std::string& raw : packets) {
+            auto split = net::splitPacket(raw);
+            if (!split) continue;
+            {
+                std::lock_guard lock(m);
+                seen.push_back(split->first);
+            }
+            if (split->first == net::PacketId::RequestNetworkSettings) {
+                porta::BinaryStream s;
+                s.writeUnsignedShort(1); // threshold
+                s.writeUnsignedShort(0); // zlib
+                s.writeBool(false);
+                s.writeByte(0);
+                s.writeFloat(0);
+                reply = codec.encode({net::makePacket(net::PacketId::NetworkSettings, s.take())});
+                codec.enableCompression(net::CompressionAlgorithm::ZLib, 1);
+            } else if (split->first == net::PacketId::Login) {
+                porta::BinaryStream s;
+                s.writeSignedBigEndianInt(0); // LoginSuccess
+                reply = codec.encode({net::makePacket(net::PacketId::PlayStatus, s.take())});
+            }
+        }
+        return reply;
+    };
+
+    net::Session conn;
+    net::Session::Config cfg;
+    cfg.host = "127.0.0.1";
+    cfg.port = static_cast<uint16_t>(server.port);
+    cfg.pinStorePath = pins;
+    cfg.onTrustPrompt = [](const nn::TrustRequest&) { return true; };
+    std::vector<net::Session::State> states;
+    conn.onStateChange = [&](net::Session::State s) { states.push_back(s); };
+    conn.connect(cfg);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (std::chrono::steady_clock::now() < until && conn.state() != net::Session::State::ResourcePacks &&
+           conn.state() != net::Session::State::Disconnected) {
+        conn.update();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(!states.empty() && states.front() == net::Session::State::Probing, "Auto asks for NetherNet first");
+    check(std::string(conn.transportName()) == "NetherNet", "and joins over it");
+    check(conn.state() == net::Session::State::ResourcePacks,
+          conn.state() == net::Session::State::Disconnected ? conn.disconnectReason().c_str()
+                                                            : "logged in (PlayStatus LoginSuccess, no handshake)");
+    {
+        std::lock_guard lock(m);
+        check(seen.size() >= 2 && seen[0] == net::PacketId::RequestNetworkSettings && seen[1] == net::PacketId::Login,
+              "RequestNetworkSettings, then a compressed Login");
+    }
+    conn.disconnect();
+    std::filesystem::remove(pins);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 0); // progress lines as they happen (the loopback takes seconds)
     std::printf("nethernet tests\n");
@@ -531,6 +603,7 @@ int main() {
     identityTests();
     sdpTests();
     loopbackTests();
+    sessionTests();
     lanTests();
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
